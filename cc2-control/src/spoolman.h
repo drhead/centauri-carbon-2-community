@@ -561,62 +561,10 @@ typedef struct { int elements, parsed, bad, consumed; } spoolman_page_info;
  * valid id), is counted in `bad` and skipped -- it does not end the list. Returns how many were read (at most
  * `max`; any more are only counted in `elements`, and the next request has to start after `consumed`), or -1 when
  * the text is not a well-formed array. */
-static int spoolman_hex4_u(const char *p) {
-    int v = 0;
-    for (int i = 0; i < 4; ++i) {
-        unsigned char c = (unsigned char)p[i];
-        int d = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
-        if (d < 0) return -1;
-        v = (v << 4) | d;
-    }
-    return v;
-}
-/* Manual JSON pre-patch (runs ONLY after strict yyjson parsing fails):
- * Preserves legacy per-field tolerance in Spoolman replies (test_spoolman.c):
- *   - lone UTF-16 surrogate escapes (\uD800-\uDFFF) -> \ufffd (U+FFFD)
- *   - invalid escapes (e.g. \q, malformed \u...) -> \t, which spool_text_valid()
- *     rejects so only that field is dropped instead of failing the whole reply.
- * Worth reviewing whether to tighten this to strict RFC 8259. */
-static yyjson_doc *spoolman_parse_json(const char *json) {
-    if (!json) return NULL;
-    size_t len = strlen(json);
-    yyjson_doc *doc = cc2_json_parse(json, len);
-    if (doc || !memchr(json, '\\', len)) return doc;
-    char *copy = malloc(len + 1);
-    if (!copy) return NULL;
-    memcpy(copy, json, len + 1);
-    int changed = 0, in_str = 0;
-    for (size_t i = 0; i < len; ++i) {
-        if (!in_str) { if (copy[i] == '"') in_str = 1; continue; }
-        if (copy[i] == '"') { in_str = 0; continue; }
-        if (copy[i] == '\\' && i + 1 < len) {
-            char e = copy[i + 1];
-            if (e == 'u') {
-                int u = (i + 6 <= len) ? spoolman_hex4_u(copy + i + 2) : -1;
-                if (u < 0) {
-                    copy[i + 1] = 't'; changed = 1;
-                } else if (u >= 0xD800 && u <= 0xDBFF) {
-                    int low = (i + 12 <= len && copy[i + 6] == '\\' && copy[i + 7] == 'u') ? spoolman_hex4_u(copy + i + 8) : -1;
-                    if (low >= 0xDC00 && low <= 0xDFFF) { i += 11; continue; }
-                    memcpy(copy + i + 2, "fffd", 4); changed = 1; i += 5; continue;
-                } else if (u >= 0xDC00 && u <= 0xDFFF) {
-                    memcpy(copy + i + 2, "fffd", 4); changed = 1; i += 5; continue;
-                } else { i += 5; continue; }
-            } else if (!strchr("\"\\/bfnrt", e)) {
-                copy[i + 1] = 't'; changed = 1;
-            }
-            i++;
-        }
-    }
-    if (changed) doc = cc2_json_parse(copy, len);
-    free(copy);
-    return doc;
-}
-
 static int spoolman_parse_page(const char *json, spoolman_spool *out, int max, spoolman_page_info *info) {
     spoolman_page_info none; if (!info) info = &none;
     memset(info, 0, sizeof(*info));
-    yyjson_doc *doc = spoolman_parse_json(json);
+    yyjson_doc *doc = json ? cc2_json_parse(json, strlen(json)) : NULL;
     yyjson_val *list = doc ? yyjson_doc_get_root(doc) : NULL;
     if (!list || !yyjson_is_arr(list)) { yyjson_doc_free(doc); return -1; }
     int full = 0;
@@ -635,7 +583,7 @@ static int spoolman_parse_page(const char *json, spoolman_spool *out, int max, s
 }
 
 static int spoolman_parse_one(const char *json, spoolman_spool *out) {
-    yyjson_doc *doc = spoolman_parse_json(json);
+    yyjson_doc *doc = json ? cc2_json_parse(json, strlen(json)) : NULL;
     yyjson_val *obj = doc ? yyjson_doc_get_root(doc) : NULL;
     int ok = obj && yyjson_is_obj(obj) && spoolman_parse_spool(obj, out);
     yyjson_doc_free(doc);

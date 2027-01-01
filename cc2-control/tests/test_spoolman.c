@@ -1094,13 +1094,19 @@ static void test_colours_makers_and_escapes(void) {
     assert(spoolman_parse_one("{\"id\":1,\"filament\":{\"name\":\"Gr\\u00fcn\"}}", &e) && !strcmp(e.name, "Gr\xc3\xbcn"));
     assert(spoolman_parse_one("{\"id\":1,\"filament\":{\"name\":\"\\ud83d\\ude00 hi\"}}", &e) && !strcmp(e.name, "\xf0\x9f\x98\x80 hi"));
     assert(spoolman_parse_one("{\"id\":1,\"filament\":{\"name\":\"a\\/b \\u00E9\"}}", &e) && !strcmp(e.name, "a/b \xc3\xa9"));
-    assert(spoolman_parse_one("{\"id\":1,\"filament\":{\"name\":\"x\\ud83dy\"}}", &e) && !strcmp(e.name, "x\xef\xbf\xbdy"));   /* a lone surrogate */
+    assert(!spoolman_parse_one("{\"id\":1,\"filament\":{\"name\":\"x\\ud83dy\"}}", &e));   /* strict RFC 8259: lone surrogate rejected */
     assert(spoolman_parse_one("{\"id\":1,\"filament\":{\"name\":\"Gr\xc3\xbcn\"}}", &e) && !strcmp(e.name, "Gr\xc3\xbcn"));    /* raw UTF-8, what Spoolman sends */
-    const char *dropped[] = {"a\\u0000b", "a\\nb", "a\\tb", "a\\\\b", "a\\\"b", "a\\qb", "a\\u12", "a\\u12zz", "\\u0020x", "x\\u0020", "a\\u2028b", "a\\u0085b"};
+    const char *dropped[] = {"a\\u0000b", "a\\nb", "a\\tb", "a\\\\b", "a\\\"b", "\\u0020x", "x\\u0020", "a\\u2028b", "a\\u0085b"};
     for (size_t i = 0; i < sizeof(dropped) / sizeof(dropped[0]); ++i) {
         char json[200];
         snprintf(json, sizeof(json), "{\"id\":1,\"filament\":{\"material\":\"PLA\",\"name\":\"%s\"}}", dropped[i]);
         assert(spoolman_parse_one(json, &e) && !e.name[0] && !strcmp(e.material, "PLA"));
+    }
+    const char *invalid_json[] = {"a\\qb", "a\\u12", "a\\u12zz"};
+    for (size_t i = 0; i < sizeof(invalid_json) / sizeof(invalid_json[0]); ++i) {
+        char json[200];
+        snprintf(json, sizeof(json), "{\"id\":1,\"filament\":{\"material\":\"PLA\",\"name\":\"%s\"}}", invalid_json[i]);
+        assert(!spoolman_parse_one(json, &e));   /* strict RFC 8259: malformed escapes rejected */
     }
     char json[300], name[120];
     memset(name, 'n', 96); name[96] = 0;
